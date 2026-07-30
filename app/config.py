@@ -152,8 +152,14 @@ def get_settings() -> Settings:
 
 
 def reset_settings_cache() -> None:
-    """Test helper -- drop the memoised Settings instance."""
-    get_settings.cache_clear()
+    """Test helper -- drop the memoised Settings instance.
+
+    Tolerates ``get_settings`` having been monkeypatched, which removes the
+    lru_cache wrapper.
+    """
+    clear = getattr(get_settings, "cache_clear", None)
+    if clear is not None:
+        clear()
 
 
 settings_field_count: int = len(Settings.model_fields)

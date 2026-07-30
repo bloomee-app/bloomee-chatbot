@@ -52,7 +52,11 @@ select = ["E", "F", "I", "N", "UP", "B", "SIM", "ASYNC", "RUF"]
 ignore = ["B008"]  # FastAPI Depends() in defaults is idiomatic
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["E501"]
+"tests/**" = ["E501", "RUF012", "RUF059"]
+# The prompt is a byte-for-byte contract: its long lines and typographic
+# characters are meaningful and must not be reformatted.
+"app/graph/prompts.py" = ["E501", "RUF001"]
+"tests/unit/test_prompt.py" = ["E501", "RUF001"]
 # Corpus filenames deliberately contain typographic hyphens and non-breaking spaces.
 "tests/unit/test_ingest.py" = ["E501", "RUF001"]
 # The dash-normalisation table must contain the literal dash characters.

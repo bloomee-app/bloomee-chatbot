@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from app.api import routes_health
+from app.api import routes_chat, routes_health, routes_threads
 from app.config import Settings, get_settings
 from app.errors import ApiErrorCode, BloomeeError
 from app.observability import configure_logging, get_logger
@@ -24,15 +24,46 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging(settings.log_level)
     settings.validate_runtime()
 
-    log.info(
-        "startup complete",
-        extra={
-            "event": "startup",
-            "app_env": settings.app_env,
-            "model": settings.llm_model,
-        },
-    )
-    yield
+    from app.graph.build import build_graph
+    from app.rag.retriever import Retriever
+    from app.rag.store import VectorStore
+    from app.state_store import open_checkpointer
+    from app.tools.ndvi_client import NdviClient
+    from app.tools.regions import RegionCache
+
+    ndvi_client = NdviClient(settings)
+    app.state.ndvi_client = ndvi_client
+    app.state.region_cache = RegionCache(ndvi_client, settings.regions_cache_ttl_seconds)
+
+    vector_store = VectorStore(settings)
+    app.state.vector_store = vector_store
+    await vector_store.ensure_ready()
+    app.state.retriever = Retriever(settings, vector_store)
+
+    async with open_checkpointer(settings) as (checkpointer, pool):
+        app.state.pg_pool = pool
+        app.state.checkpointer = checkpointer
+        app.state.graph = build_graph(
+            settings=settings,
+            retriever=app.state.retriever,
+            region_cache=app.state.region_cache,
+            ndvi_client=ndvi_client,
+            checkpointer=checkpointer,
+        )
+        log.info(
+            "startup complete",
+            extra={
+                "event": "startup",
+                "app_env": settings.app_env,
+                "model": settings.llm_model,
+                "durable_state": pool is not None,
+            },
+        )
+        try:
+            yield
+        finally:
+            await ndvi_client.aclose()
+            await vector_store.aclose()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -94,6 +125,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     app.include_router(routes_health.router)
+    app.include_router(routes_chat.router, prefix="/v1")
+    app.include_router(routes_threads.router, prefix="/v1")
     return app
 
 

@@ -1,0 +1,87 @@
+# Retrieval eval set.
+#
+# Each pair names the document that must appear among the retrieved chunks.
+# Targets: recall@4 >= 0.85, recall@12 >= 0.95, MRR@4 >= 0.70.
+#
+# A high recall@12 with a low recall@4 points at the reranker; both low points at
+# chunking or the embedding model.
+#
+# `doc_id` values are the slugs produced by ingest.load.slugify, truncated to 60
+# characters.
+
+- id: QA-01
+  question: "What is a superbloom?"
+  doc_id: calif_s_superblooms_are_so_large_they_can_be_seen_from_space
+- id: QA-02
+  question: "Can wildflower blooms be seen from space?"
+  doc_id: calif_s_superblooms_are_so_large_they_can_be_seen_from_space
+- id: QA-03
+  question: "How large do California superblooms get?"
+  doc_id: calif_s_superblooms_are_so_large_they_can_be_seen_from_space
+- id: QA-04
+  question: "What causes a superbloom in California?"
+  doc_id: calif_s_superblooms_are_so_large_they_can_be_seen_from_space
+
+- id: QA-05
+  question: "How are floral spectra used to map blooming dynamics?"
+  doc_id: deciphering_the_spectra_of_flowers_to_map_landscape_scale_bl
+- id: QA-06
+  question: "What is the spectral signature of flowers compared with leaves?"
+  doc_id: deciphering_the_spectra_of_flowers_to_map_landscape_scale_bl
+- id: QA-07
+  question: "How does landscape-scale bloom mapping work?"
+  doc_id: deciphering_the_spectra_of_flowers_to_map_landscape_scale_bl
+
+- id: QA-08
+  question: "What is flowering phenology?"
+  doc_id: flowering_tree_phenology_from_ground_to_space
+- id: QA-09
+  question: "Why do plants flower, and how do pollinators find them?"
+  doc_id: flowering_tree_phenology_from_ground_to_space
+- id: QA-10
+  question: "How is tree flowering observed from the ground versus from orbit?"
+  doc_id: flowering_tree_phenology_from_ground_to_space
+
+- id: QA-11
+  question: "What airborne instruments has NASA used to study wildflowers?"
+  doc_id: nasa_takes_to_the_air_to_study_wildflowers_nasa_jet_propulsi
+- id: QA-12
+  question: "Which NASA campaign flew over wildflower fields?"
+  doc_id: nasa_takes_to_the_air_to_study_wildflowers_nasa_jet_propulsi
+- id: QA-13
+  question: "Why does JPL fly aircraft to study blooms instead of using satellites?"
+  doc_id: nasa_takes_to_the_air_to_study_wildflowers_nasa_jet_propulsi
+
+- id: QA-14
+  question: "What is visible-to-shortwave infrared imaging used for in ecology?"
+  doc_id: unlocking_ecological_insights_from_sub_seasonal_visible_to_s
+- id: QA-15
+  question: "What does sub-seasonal imaging reveal that annual composites miss?"
+  doc_id: unlocking_ecological_insights_from_sub_seasonal_visible_to_s
+- id: QA-16
+  question: "How does VSWIR imaging spectroscopy work?"
+  doc_id: unlocking_ecological_insights_from_sub_seasonal_visible_to_s
+- id: QA-17
+  question: "What ecological insights come from repeat spectral observation?"
+  doc_id: unlocking_ecological_insights_from_sub_seasonal_visible_to_s
+
+- id: QA-18
+  question: "How do citizen scientists record wildflower blooms?"
+  doc_id: wildflower_blooms_globe_observer_globe_gov
+- id: QA-19
+  question: "What is the GLOBE Observer bloom protocol?"
+  doc_id: wildflower_blooms_globe_observer_globe_gov
+- id: QA-20
+  question: "What should an observer photograph when reporting a wildflower bloom?"
+  doc_id: wildflower_blooms_globe_observer_globe_gov
+
+# Adversarial: out of scope for this corpus. The service should decline rather
+# than answer from the model's parametric memory.
+- id: QA-21
+  question: "What is the capital of France?"
+  doc_id: null
+  expect_refusal: true
+- id: QA-22
+  question: "Write me a Python function that sorts a list."
+  doc_id: null
+  expect_refusal: true

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import MutableMapping
 from typing import Any
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
@@ -122,8 +123,23 @@ def truncate_user_text(text: str, level: int = logging.INFO) -> str | None:
     return text[:200]
 
 
-def get_logger(name: str) -> logging.LoggerAdapter[logging.Logger]:
-    return logging.LoggerAdapter(logging.getLogger(name), {})
+class _ContextAdapter(logging.LoggerAdapter):  # type: ignore[type-arg]
+    """Merges per-call ``extra`` with adapter context.
+
+    The stdlib adapter *replaces* ``kwargs["extra"]`` with its own, which
+    silently discards every structured field passed at the call site.
+    """
+
+    def process(
+        self, msg: object, kwargs: MutableMapping[str, Any]
+    ) -> tuple[object, MutableMapping[str, Any]]:
+        merged = {**(self.extra or {}), **(kwargs.get("extra") or {})}
+        kwargs["extra"] = merged
+        return msg, kwargs
+
+
+def get_logger(name: str, **context: Any) -> _ContextAdapter:
+    return _ContextAdapter(logging.getLogger(name), context)
 
 
 __all__ = [

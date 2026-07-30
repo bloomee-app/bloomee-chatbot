@@ -1,0 +1,47 @@
+{
+  "description": "Phenology and remote-sensing corpus backing retrieval.",
+  "documents": [
+    {
+      "filename": "Calif.'s superblooms are so large, they can be seen from space.pdf",
+      "title": "California's superblooms are so large they can be seen from space",
+      "note": "popular science article",
+      "bytes": 9091273,
+      "sha256": "79ba13ceea7d0b78ed3247e30880bee236dca53bfc99003140ea42b88f13b502"
+    },
+    {
+      "filename": "Deciphering the spectra of flowers to map landscape‐scale blooming dynamics.pdf",
+      "title": "Deciphering the spectra of flowers to map landscape-scale blooming dynamics",
+      "note": "Ecosphere 2025, Angel et al.",
+      "bytes": 6274167,
+      "sha256": "94852d745aef3a257e2434e4cc63b509601e183efaa7fd2c37704e82fce9bb30"
+    },
+    {
+      "filename": "Flowering Tree Phenology from Ground to Space.txt",
+      "title": "Flowering Tree Phenology from Ground to Space",
+      "note": "notes",
+      "bytes": 5667,
+      "sha256": "6327cfa733d3723a5fe32239369ec299491640493307f8454b3bf8680786e1e2"
+    },
+    {
+      "filename": "NASA Takes to the Air to Study Wildflowers _ NASA Jet Propulsion Laboratory (JPL).pdf",
+      "title": "NASA Takes to the Air to Study Wildflowers",
+      "note": "NASA JPL press article",
+      "bytes": 1026606,
+      "sha256": "7f5855499753817cecf082d843190bbe679bca6f50df07757b4ccd37db463c57"
+    },
+    {
+      "filename": "Unlocking ecological insights from sub‐seasonal visible‐to‐shortwave infrared imaging.pdf",
+      "title": "Unlocking ecological insights from sub-seasonal visible-to-shortwave infrared imaging",
+      "note": "Ecosphere 2025, Chadwick et al.",
+      "bytes": 12650190,
+      "sha256": "dcdb6c9dd76c3ce16834f3635787b5802c9c9c1ecd77ebc241321078ddc86ef9"
+    },
+    {
+      "filename": "Wildflower Blooms - GLOBE Observer - GLOBE.gov.pdf",
+      "title": "Wildflower Blooms — GLOBE Observer",
+      "note": "citizen-science protocol",
+      "bytes": 3470256,
+      "sha256": "0cc4d463827a44c2b7ae24b0e26d36336da00439b5a523e7930f4bbe0d6a1482"
+    }
+  ]
+}

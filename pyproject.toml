@@ -15,7 +15,9 @@ dependencies = [
     "langgraph>=0.2.60",
     "langgraph-checkpoint-postgres>=2.0.9",
     "psycopg[binary,pool]>=3.2",
-    "qdrant-client>=1.12",
+    # Pinned to the same minor as the server image in docker/compose.yaml and CI;
+    # the client refuses a minor skew greater than one.
+    "qdrant-client>=1.15,<1.16",
     "prometheus-client>=0.21",
     "python-json-logger>=2.0.7",
     "pymupdf>=1.25",
@@ -51,6 +53,10 @@ ignore = ["B008"]  # FastAPI Depends() in defaults is idiomatic
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["E501"]
+# Corpus filenames deliberately contain typographic hyphens and non-breaking spaces.
+"tests/unit/test_ingest.py" = ["E501", "RUF001"]
+# The dash-normalisation table must contain the literal dash characters.
+"ingest/load.py" = ["RUF001", "RUF003"]
 
 [tool.mypy]
 python_version = "3.12"

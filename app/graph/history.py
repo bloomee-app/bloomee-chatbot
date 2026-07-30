@@ -52,6 +52,43 @@ def _orphaned_tool_messages(messages: list[BaseMessage]) -> bool:
     return False
 
 
+def unanswered_tool_calls(messages: list[BaseMessage]) -> set[str]:
+    """Tool-call ids that were requested but never answered.
+
+    The mirror of ``_orphaned_tool_messages``. A history carrying one of these is
+    rejected outright by OpenAI-compatible endpoints, so it must be repaired
+    rather than sent.
+    """
+    requested: dict[str, None] = {}
+    answered: set[str] = set()
+    for message in messages:
+        if isinstance(message, AIMessage) and _has_tool_calls(message):
+            for call in message.tool_calls:
+                requested[str(call.get("id"))] = None
+        elif isinstance(message, ToolMessage):
+            answered.add(str(message.tool_call_id))
+    return set(requested) - answered
+
+
+def drop_unanswered_tool_calls(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """Remove AIMessages whose tool calls were never answered.
+
+    Self-heals threads written before the responder learned to close the loop.
+    """
+    orphans = unanswered_tool_calls(messages)
+    if not orphans:
+        return messages
+    return [
+        m
+        for m in messages
+        if not (
+            isinstance(m, AIMessage)
+            and _has_tool_calls(m)
+            and any(str(c.get("id")) in orphans for c in m.tool_calls)
+        )
+    ]
+
+
 def window(messages: list[BaseMessage], *, max_turns: int) -> list[BaseMessage]:
     """Keep the most recent ``max_turns`` human/AI exchanges.
 
@@ -80,11 +117,37 @@ def window(messages: list[BaseMessage], *, max_turns: int) -> list[BaseMessage]:
     first_human = next((i for i, m in enumerate(flattened) if isinstance(m, HumanMessage)), None)
     flattened = flattened[first_human:] if first_human is not None else flattened
 
-    # Dropping a leading AIMessage-with-tool_calls would orphan its ToolMessages.
-    while flattened and _orphaned_tool_messages(flattened):
-        flattened = flattened[1:]
+    return repair(flattened)
 
-    return flattened
+
+def repair(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """Make a message list acceptable to an OpenAI-compatible endpoint.
+
+    Both directions have to hold: a ToolMessage needs a request, and a request
+    needs a response. Offenders are removed surgically -- an earlier version
+    truncated from the front, so one stray ToolMessage in the middle silently
+    discarded every message before it.
+    """
+    # Run to a fixed point: removing an AIMessage with an unanswered call
+    # orphans the results of its *answered* siblings, which then need removing
+    # too. One pass leaves the list still invalid.
+    cleaned = list(messages)
+    for _ in range(len(messages) + 1):
+        requested: set[str] = set()
+        for message in cleaned:
+            if isinstance(message, AIMessage) and _has_tool_calls(message):
+                requested.update(str(c.get("id")) for c in message.tool_calls)
+
+        without_orphans = [
+            m
+            for m in cleaned
+            if not (isinstance(m, ToolMessage) and str(m.tool_call_id) not in requested)
+        ]
+        repaired = drop_unanswered_tool_calls(without_orphans)
+        if repaired == cleaned:
+            return repaired
+        cleaned = repaired
+    return cleaned
 
 
 def latest_human_text(messages: list[BaseMessage]) -> str:
@@ -121,8 +184,11 @@ def build_retrieval_query(messages: list[BaseMessage], *, max_chars: int = 500) 
 
 __all__ = [
     "build_retrieval_query",
+    "drop_unanswered_tool_calls",
     "group_messages",
     "latest_human_text",
     "previous_human_text",
+    "repair",
+    "unanswered_tool_calls",
     "window",
 ]

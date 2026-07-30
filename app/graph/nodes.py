@@ -74,6 +74,14 @@ def make_agent_node(settings: Settings, llm: Runnable[list[BaseMessage], BaseMes
     return agent
 
 
+#: Sent in place of a tool result the loop never got round to running. Phrased as
+#: an error so the model cannot mistake it for data.
+UNANSWERED_TOOL_RESULT = (
+    '{"error": "not_executed", "detail": "The iteration budget was exhausted '
+    'before this tool ran."}'
+)
+
+
 def make_respond_node(settings: Settings) -> Any:
     async def respond(state: ChatState) -> dict[str, Any]:
         messages = list(state.get("messages", []))
@@ -83,10 +91,22 @@ def make_respond_node(settings: Settings) -> Any:
         # than an empty one or a raw error.
         if isinstance(last, AIMessage) and getattr(last, "tool_calls", None):
             ITERATIONS_EXHAUSTED.inc()
+
+            # Every requested call must be answered before the turn ends.
+            # Leaving one unanswered persists a message sequence that
+            # OpenAI-compatible endpoints reject outright, which would make the
+            # thread permanently unusable on its next turn.
+            closers: list[BaseMessage] = [
+                ToolMessage(
+                    content=UNANSWERED_TOOL_RESULT,
+                    tool_call_id=str(call.get("id", "")),
+                    name=str(call.get("name", "unknown")),
+                )
+                for call in last.tool_calls
+            ]
             text = message_text(last)
-            return {
-                "messages": [AIMessage(content=f"{text} {EXHAUSTED_NOTE}".strip())],
-            }
+            closers.append(AIMessage(content=f"{text} {EXHAUSTED_NOTE}".strip()))
+            return {"messages": closers}
         return {}
 
     return respond

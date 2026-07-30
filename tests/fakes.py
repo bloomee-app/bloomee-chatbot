@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
 from app.rag.retriever import RetrievalResult
 
@@ -54,6 +54,33 @@ class ScriptedChatModel(BaseChatModel):
         self, messages: list[BaseMessage], stop: list[str] | None = None, **kwargs: Any
     ) -> ChatResult:
         return self._generate(messages, stop, **kwargs)
+
+    async def _astream(
+        self, messages: list[BaseMessage], stop: list[str] | None = None, **kwargs: Any
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        """Emit the scripted reply word by word.
+
+        Without this the double returns one whole message and any assertion
+        about incremental streaming passes vacuously.
+        """
+        result = self._generate(messages, stop, **kwargs)
+        reply = result.generations[0].message
+        assert isinstance(reply, AIMessage)
+
+        if reply.tool_calls:
+            yield ChatGenerationChunk(
+                message=AIMessageChunk(
+                    content="",
+                    tool_calls=reply.tool_calls,
+                    id=reply.id,  # type: ignore[arg-type]
+                )
+            )
+            return
+
+        words = str(reply.content).split(" ")
+        for i, word in enumerate(words):
+            text = word if i == len(words) - 1 else word + " "
+            yield ChatGenerationChunk(message=AIMessageChunk(content=text, id=reply.id))
 
     @property
     def last_system_message(self) -> str:

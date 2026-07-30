@@ -60,7 +60,8 @@ def _cfg(thread: str) -> dict[str, Any]:
 
 
 async def test_postgres_checkpointer_is_used_when_reachable(settings: Settings) -> None:
-    async with open_checkpointer(settings) as (checkpointer, pool):
+    async with open_checkpointer(settings) as backend:
+        checkpointer, pool = backend.checkpointer, backend.lock_pool or backend.pool
         assert pool is not None, "expected a live Postgres pool"
         assert type(checkpointer).__name__ == "AsyncPostgresSaver"
 
@@ -73,7 +74,8 @@ async def test_history_survives_between_graph_invocations(settings: Settings) ->
         calls=[],
     )
 
-    async with open_checkpointer(settings) as (checkpointer, _):
+    async with open_checkpointer(settings) as backend:
+        checkpointer = backend.checkpointer
         graph = build_graph(
             settings=settings,
             retriever=StubRetriever(),  # type: ignore[arg-type]
@@ -118,7 +120,8 @@ async def test_clarifying_question_resolves_on_the_next_turn(settings: Settings)
         calls=[],
     )
 
-    async with open_checkpointer(settings) as (checkpointer, _):
+    async with open_checkpointer(settings) as backend:
+        checkpointer = backend.checkpointer
         graph = build_graph(
             settings=settings,
             retriever=StubRetriever(),  # type: ignore[arg-type]
@@ -157,7 +160,8 @@ async def test_tool_pairs_stay_intact_across_a_long_thread(settings: Settings) -
         responses.append(tool_call(TOOL_PREDICT, {"region": "japan_cherry"}, f"c{i}"))
         responses.append(AIMessage(content=f"answer {i}"))
 
-    async with open_checkpointer(settings) as (checkpointer, _):
+    async with open_checkpointer(settings) as backend:
+        checkpointer = backend.checkpointer
         graph = build_graph(
             settings=settings,
             retriever=StubRetriever(),  # type: ignore[arg-type]
@@ -186,7 +190,8 @@ async def test_threads_are_isolated_in_storage(settings: Settings) -> None:
     a, b = str(uuid.uuid4()), str(uuid.uuid4())
     client = NdviClient(settings)
 
-    async with open_checkpointer(settings) as (checkpointer, _):
+    async with open_checkpointer(settings) as backend:
+        checkpointer = backend.checkpointer
         graph = build_graph(
             settings=settings,
             retriever=StubRetriever(),  # type: ignore[arg-type]
@@ -210,7 +215,8 @@ async def test_threads_are_isolated_in_storage(settings: Settings) -> None:
 
 async def test_unknown_thread_has_no_state(settings: Settings) -> None:
     client = NdviClient(settings)
-    async with open_checkpointer(settings) as (checkpointer, _):
+    async with open_checkpointer(settings) as backend:
+        checkpointer = backend.checkpointer
         graph = build_graph(
             settings=settings,
             retriever=StubRetriever(),  # type: ignore[arg-type]
@@ -228,7 +234,8 @@ async def test_delete_removes_state_and_is_idempotent(settings: Settings) -> Non
     thread = str(uuid.uuid4())
     client = NdviClient(settings)
 
-    async with open_checkpointer(settings) as (checkpointer, _):
+    async with open_checkpointer(settings) as backend:
+        checkpointer = backend.checkpointer
         graph = build_graph(
             settings=settings,
             retriever=StubRetriever(),  # type: ignore[arg-type]
@@ -256,15 +263,14 @@ async def test_falls_back_to_memory_when_postgres_is_unreachable(settings: Setti
     broken = settings.model_copy(
         update={"postgres_dsn": "postgresql://nobody:nobody@127.0.0.1:1/nothing"}
     )
-    async with open_checkpointer(broken) as (checkpointer, pool):
+    async with open_checkpointer(broken) as backend:
+        checkpointer, pool = backend.checkpointer, backend.pool
         assert pool is None
         assert type(checkpointer).__name__ == "InMemorySaver"
 
 
 async def test_no_dsn_configured_uses_memory(settings: Settings) -> None:
-    async with open_checkpointer(settings.model_copy(update={"postgres_dsn": ""})) as (
-        checkpointer,
-        pool,
-    ):
+    async with open_checkpointer(settings.model_copy(update={"postgres_dsn": ""})) as backend:
+        checkpointer, pool = backend.checkpointer, backend.pool
         assert pool is None
         assert type(checkpointer).__name__ == "InMemorySaver"

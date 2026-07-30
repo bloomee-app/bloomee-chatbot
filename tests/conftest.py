@@ -34,5 +34,6 @@ def settings() -> Settings:
         ndvi_api_base_url="https://ndvi.test",
         ndvi_api_retries=2,
         qdrant_url="http://qdrant.test:6333",
+        allow_anonymous=True,
         _env_file=None,  # type: ignore[call-arg]
     )

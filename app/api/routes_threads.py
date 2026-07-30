@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Request, Response
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from app.api.deps import require_api_key
+from app.api.deps import enforce_rate_limit, require_api_key
 from app.api.schemas import ThreadMessage, ThreadResponse, ToolCallModel
 from app.errors import ThreadNotFoundError
 from app.state_store import delete_thread, get_thread_messages
@@ -30,7 +30,7 @@ def _text(message: Any) -> str:
 
 @router.get("/threads/{thread_id}", response_model=ThreadResponse)
 async def get_thread(thread_id: str, request: Request) -> ThreadResponse:
-    require_api_key(request)
+    enforce_rate_limit(request, require_api_key(request))
     messages = await get_thread_messages(request.app.state.graph, thread_id)
     if messages is None:
         raise ThreadNotFoundError(f"No thread with id '{thread_id}'.")
@@ -56,6 +56,6 @@ async def get_thread(thread_id: str, request: Request) -> ThreadResponse:
 
 @router.delete("/threads/{thread_id}", status_code=204)
 async def remove_thread(thread_id: str, request: Request) -> Response:
-    require_api_key(request)
+    enforce_rate_limit(request, require_api_key(request))
     await delete_thread(request.app.state.graph, request.app.state.checkpointer, thread_id)
     return Response(status_code=204)

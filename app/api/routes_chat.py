@@ -19,6 +19,7 @@ from app.api.sse import HEARTBEAT, HEARTBEAT_INTERVAL_SECONDS, Event, encode
 from app.config import get_settings
 from app.errors import (
     ApiErrorCode,
+    BadRequestError,
     BloomeeError,
     InputTooLongError,
     ThreadBusyError,
@@ -47,9 +48,14 @@ def _runner(request: Request) -> TurnRunner:
 @router.post("/chat")
 async def chat(request: Request, body: ChatRequest) -> object:
     _validate(request, body.message)
+    if body.thread_id and not _is_uuid(body.thread_id):
+        raise BadRequestError(
+            "thread_id must be a UUID returned by a previous turn. "
+            "Omit it to start a new conversation."
+        )
     thread_id = body.thread_id or str(uuid.uuid4())
     runner = _runner(request)
-    pool = getattr(request.app.state, "pg_pool", None)
+    pool = getattr(request.app.state, "lock_pool", None)
 
     if not body.stream:
         async with thread_lock(pool, thread_id) as acquired:
@@ -160,7 +166,7 @@ async def openai_compatible(request: Request, body: OpenAIChatRequest) -> object
         elif isinstance(content, list):
             text = " ".join(str(p.get("text", "")) for p in content if isinstance(p, dict)).strip()
     if not text:
-        raise BloomeeError("no user message supplied")
+        raise BadRequestError("No user message supplied.")
 
     _validate(request, text)
 
@@ -170,8 +176,13 @@ async def openai_compatible(request: Request, body: OpenAIChatRequest) -> object
     created = int(time.time())
     completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
 
+    pool = getattr(request.app.state, "lock_pool", None)
+
     if not body.stream:
-        result = await runner.run(message=text, thread_id=thread_id)
+        async with thread_lock(pool, thread_id) as acquired:
+            if not acquired:
+                raise ThreadBusyError("Another turn is already running on this thread.")
+            result = await runner.run(message=text, thread_id=thread_id)
         return JSONResponse(
             {
                 "id": completion_id,
@@ -194,20 +205,33 @@ async def openai_compatible(request: Request, body: OpenAIChatRequest) -> object
         )
 
     async def chunks() -> AsyncIterator[str]:
-        async for event, payload in runner.stream(message=text, thread_id=thread_id):
-            if event is not Event.MESSAGE_DELTA:
-                continue
-            frame = {
-                "id": completion_id,
-                "object": "chat.completion.chunk",
-                "created": created,
-                "model": body.model or settings.llm_model,
-                "choices": [
-                    {"index": 0, "delta": {"content": payload["text"]}, "finish_reason": None}
-                ],
-            }
-            yield f"data: {json.dumps(frame, ensure_ascii=False)}\n\n"
-        yield "data: [DONE]\n\n"
+        # [DONE] is emitted from a finally: without it a mid-stream failure
+        # leaves OpenAI-SDK clients hanging on a stream that never terminates.
+        try:
+            async with thread_lock(pool, thread_id) as acquired:
+                if not acquired:
+                    raise ThreadBusyError("Another turn is already running on this thread.")
+                async for event, payload in runner.stream(message=text, thread_id=thread_id):
+                    if event is not Event.MESSAGE_DELTA:
+                        continue
+                    frame = {
+                        "id": completion_id,
+                        "object": "chat.completion.chunk",
+                        "created": created,
+                        "model": body.model or settings.llm_model,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"content": payload["text"]},
+                                "finish_reason": None,
+                            }
+                        ],
+                    }
+                    yield f"data: {json.dumps(frame, ensure_ascii=False)}\n\n"
+        except Exception:
+            log.exception("shim stream failed", extra={"event": "stream.failed"})
+        finally:
+            yield "data: [DONE]\n\n"
 
     return StreamingResponse(chunks(), media_type="text/event-stream")
 

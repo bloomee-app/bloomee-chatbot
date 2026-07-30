@@ -435,6 +435,7 @@ def test_openai_shim_streams_chunks(settings: Settings, monkeypatch: Any) -> Non
 
 def test_app_factory_mounts_every_route(settings: Settings, monkeypatch: Any) -> None:
     monkeypatch.setattr("app.main.get_settings", lambda: settings)
+    settings = settings.model_copy(update={"allow_anonymous": True})
     app = create_app(settings)
     with TestClient(app) as client:
         # Health endpoints are outside the OpenAPI document in some versions,

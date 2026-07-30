@@ -52,7 +52,7 @@ def test_missing_llm_secrets_fail_fast() -> None:
 
 
 def test_production_requires_dsn_and_api_keys() -> None:
-    s = _settings(app_env="production", postgres_dsn="", api_keys="")
+    s = _settings(app_env="production", postgres_dsn="", api_keys="", allow_anonymous=False)
     with pytest.raises(ValueError) as exc:
         s.validate_runtime()
     assert "POSTGRES_DSN" in str(exc.value)
@@ -65,13 +65,28 @@ def test_production_rejects_wildcard_cors() -> None:
         postgres_dsn="postgresql://x",
         api_keys="k",
         cors_allow_origins="*",
-    )
+    )  # wildcard origin
     with pytest.raises(ValueError, match="wildcard CORS"):
         s.validate_runtime()
 
 
-def test_development_tolerates_absent_dsn_and_keys() -> None:
-    _settings(app_env="development").validate_runtime()
+def test_development_tolerates_an_absent_dsn() -> None:
+    _settings(app_env="development", allow_anonymous=True).validate_runtime()
+
+
+def test_open_access_must_be_asked_for_explicitly() -> None:
+    # Deriving "no auth" from "no keys configured" means a failed env injection
+    # silently serves an unauthenticated API.
+    with pytest.raises(ValueError, match="ALLOW_ANONYMOUS"):
+        _settings(api_keys="", allow_anonymous=False).validate_runtime()
+
+
+def test_explicit_anonymous_access_is_permitted() -> None:
+    _settings(api_keys="", allow_anonymous=True).validate_runtime()
+
+
+def test_configured_keys_need_no_anonymous_flag() -> None:
+    _settings(api_keys="k1,k2").validate_runtime()
 
 
 def test_api_key_set_parses_and_trims() -> None:

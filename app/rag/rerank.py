@@ -104,18 +104,27 @@ class OpenRouterRerank(BaseDocumentCompressor):
             return None
 
         ordered: list[Document] = []
+        seen: set[int] = set()
         for entry in results:
             try:
                 index = int(entry["index"])
+                score = entry.get("relevance_score")
+                # Explicit bounds check: Python would happily accept a negative
+                # index and return a document the reranker never chose, and a
+                # repeated index would collapse the context to one chunk. Either
+                # means the mapping is untrustworthy, so discard the whole
+                # response rather than return misattributed context.
+                if not 0 <= index < len(documents) or index in seen:
+                    return None
+                seen.add(index)
                 doc = documents[index]
-            except (KeyError, TypeError, ValueError, IndexError):
-                # A malformed or out-of-range index means the mapping is
-                # untrustworthy; discard the whole response rather than
-                # silently returning misattributed context.
+                scored = Document(page_content=doc.page_content, metadata=dict(doc.metadata))
+                if score is not None:
+                    # Inside the try on purpose: a non-numeric score from the
+                    # provider must degrade, not escape and fail the turn.
+                    scored.metadata["rerank_score"] = float(score)
+            except (KeyError, TypeError, ValueError):
                 return None
-            scored = Document(page_content=doc.page_content, metadata=dict(doc.metadata))
-            if (score := entry.get("relevance_score")) is not None:
-                scored.metadata["rerank_score"] = float(score)
             ordered.append(scored)
 
         return ordered[: self.settings.retrieval_top_n] if ordered else None

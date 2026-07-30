@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 
 from app.config import Settings
@@ -18,9 +19,26 @@ from app.observability import get_logger
 log = get_logger(__name__)
 
 
+@dataclass(slots=True)
+class StateBackend:
+    """Everything a turn needs to persist and serialise itself.
+
+    ``pool`` and ``lock_pool`` are None when running in-memory. They are separate
+    connection pools on purpose -- see the note in ``open_checkpointer``.
+    """
+
+    checkpointer: Any
+    pool: Any = None
+    lock_pool: Any = None
+
+    @property
+    def durable(self) -> bool:
+        return self.pool is not None
+
+
 @asynccontextmanager
-async def open_checkpointer(settings: Settings) -> AsyncIterator[tuple[Any, Any]]:
-    """Yield ``(checkpointer, pool)``. ``pool`` is None when running in-memory."""
+async def open_checkpointer(settings: Settings) -> AsyncIterator[StateBackend]:
+    """Yield the state backend, degrading to in-memory when Postgres is absent."""
     if not settings.postgres_dsn:
         from langgraph.checkpoint.memory import InMemorySaver
 
@@ -28,7 +46,7 @@ async def open_checkpointer(settings: Settings) -> AsyncIterator[tuple[Any, Any]
             "no POSTGRES_DSN configured; conversation history will not be durable",
             extra={"event": "checkpointer.memory"},
         )
-        yield InMemorySaver(), None
+        yield StateBackend(InMemorySaver())
         return
 
     try:
@@ -38,35 +56,51 @@ async def open_checkpointer(settings: Settings) -> AsyncIterator[tuple[Any, Any]
         from langgraph.checkpoint.memory import InMemorySaver
 
         log.error("postgres checkpointer unavailable", extra={"event": "checkpointer.memory"})
-        yield InMemorySaver(), None
+        yield StateBackend(InMemorySaver())
         return
 
     pool: Any = None
+    lock_pool: Any = None
     try:
         pool = AsyncConnectionPool(
             conninfo=settings.postgres_dsn,
-            max_size=10,
+            max_size=settings.postgres_pool_size,
             open=False,
             kwargs={"autocommit": True, "prepare_threshold": 0},
         )
         await pool.open(wait=True, timeout=10)
+
+        # A separate pool for advisory locks. A lock is held for the whole turn,
+        # so sharing the checkpointer's pool means N concurrent turns strand N
+        # connections and checkpoint writes then block on an exhausted pool --
+        # a self-deadlock rather than a graceful slowdown.
+        lock_pool = AsyncConnectionPool(
+            conninfo=settings.postgres_dsn,
+            max_size=settings.postgres_lock_pool_size,
+            open=False,
+            kwargs={"autocommit": True, "prepare_threshold": 0},
+        )
+        await lock_pool.open(wait=True, timeout=10)
+
         checkpointer = AsyncPostgresSaver(pool)
         await checkpointer.setup()
     except Exception as exc:
-        if pool is not None:
-            await pool.close()
+        for candidate in (pool, lock_pool):
+            if candidate is not None:
+                await candidate.close()
         from langgraph.checkpoint.memory import InMemorySaver
 
         log.error(
             "postgres unreachable; falling back to in-memory state",
             extra={"event": "checkpointer.degraded", "detail": type(exc).__name__},
         )
-        yield InMemorySaver(), None
+        yield StateBackend(InMemorySaver())
         return
 
     try:
-        yield checkpointer, pool
+        yield StateBackend(checkpointer, pool, lock_pool)
     finally:
+        await lock_pool.close()
         await pool.close()
 
 

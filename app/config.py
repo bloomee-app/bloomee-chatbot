@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     postgres_dsn: str = ""
     history_max_turns: int = 8
     thread_ttl_days: int = 30
+    postgres_pool_size: int = 10
+    # Advisory locks are held for a whole turn, so they get their own pool;
+    # sharing the checkpointer's would let concurrent turns strand every
+    # connection and block the very writes they are protecting.
+    postgres_lock_pool_size: int = 20
 
     # --- Upstream NDVI ---------------------------------------------------
     ndvi_api_base_url: str = "https://ai.bloomee.earth"
@@ -84,6 +89,9 @@ class Settings(BaseSettings):
 
     # --- API -------------------------------------------------------------
     api_keys: str = ""
+    # Open access has to be asked for. Deriving it from "no keys configured"
+    # means a failed env injection silently serves an unauthenticated API.
+    allow_anonymous: bool = False
     cors_allow_origins: str = "https://bloomee.earth,https://www.bloomee.earth"
     rate_limit_per_minute: int = 30
     rate_limit_burst: int = 10
@@ -134,11 +142,12 @@ class Settings(BaseSettings):
         if not self.openai_api_key:
             missing.append("OPENAI_API_KEY")
 
+        if not self.api_keys and not self.allow_anonymous:
+            missing.append("API_KEYS (or set ALLOW_ANONYMOUS=true deliberately)")
+
         if self.app_env == "production":
             if not self.postgres_dsn:
                 missing.append("POSTGRES_DSN")
-            if not self.api_keys:
-                missing.append("API_KEYS")
             if "*" in self.cors_origin_list:
                 raise ValueError("wildcard CORS origin is not permitted when APP_ENV=production")
 

@@ -37,7 +37,8 @@ def test_lock_keys_are_stable_and_distinct() -> None:
 
 async def test_second_holder_is_refused(settings: Settings) -> None:
     thread = str(uuid.uuid4())
-    async with open_checkpointer(settings) as (_, pool):
+    async with open_checkpointer(settings) as backend:
+        pool = backend.lock_pool or backend.pool
         assert pool is not None
         async with thread_lock(pool, thread) as first:
             assert first is True
@@ -47,7 +48,8 @@ async def test_second_holder_is_refused(settings: Settings) -> None:
 
 async def test_lock_is_released_after_use(settings: Settings) -> None:
     thread = str(uuid.uuid4())
-    async with open_checkpointer(settings) as (_, pool):
+    async with open_checkpointer(settings) as backend:
+        pool = backend.lock_pool or backend.pool
         async with thread_lock(pool, thread) as acquired:
             assert acquired is True
         async with thread_lock(pool, thread) as reacquired:
@@ -56,7 +58,8 @@ async def test_lock_is_released_after_use(settings: Settings) -> None:
 
 async def test_lock_is_released_even_when_the_turn_raises(settings: Settings) -> None:
     thread = str(uuid.uuid4())
-    async with open_checkpointer(settings) as (_, pool):
+    async with open_checkpointer(settings) as backend:
+        pool = backend.lock_pool or backend.pool
         with pytest.raises(RuntimeError):
             async with thread_lock(pool, thread) as acquired:
                 assert acquired
@@ -67,18 +70,17 @@ async def test_lock_is_released_even_when_the_turn_raises(settings: Settings) ->
 
 async def test_different_threads_do_not_block_each_other(settings: Settings) -> None:
     a, b = str(uuid.uuid4()), str(uuid.uuid4())
-    async with (
-        open_checkpointer(settings) as (_, pool),
-        thread_lock(pool, a) as first,
-        thread_lock(pool, b) as second,
-    ):
-        assert first is True
-        assert second is True
+    async with open_checkpointer(settings) as backend:
+        pool = backend.lock_pool
+        async with thread_lock(pool, a) as first, thread_lock(pool, b) as second:
+            assert first is True
+            assert second is True
 
 
 async def test_concurrent_attempts_admit_exactly_one(settings: Settings) -> None:
     thread = str(uuid.uuid4())
-    async with open_checkpointer(settings) as (_, pool):
+    async with open_checkpointer(settings) as backend:
+        pool = backend.lock_pool or backend.pool
 
         async def attempt() -> bool:
             async with thread_lock(pool, thread) as acquired:
@@ -101,7 +103,8 @@ async def test_purge_leaves_fresh_threads_alone(settings: Settings) -> None:
     """Regression: the purge once read a timestamp column that is always NULL,
     which coalesced to the epoch and made every thread look expired."""
     thread = str(uuid.uuid4())
-    async with open_checkpointer(settings) as (checkpointer, pool):
+    async with open_checkpointer(settings) as backend:
+        pool = backend.lock_pool or backend.pool
         assert pool is not None
         await _seed(pool, thread)
         before = await _thread_count(pool)
@@ -115,7 +118,8 @@ async def test_purge_leaves_fresh_threads_alone(settings: Settings) -> None:
 
 async def test_purge_removes_a_genuinely_stale_thread(settings: Settings) -> None:
     thread = str(uuid.uuid4())
-    async with open_checkpointer(settings) as (_, pool):
+    async with open_checkpointer(settings) as backend:
+        pool = backend.lock_pool or backend.pool
         await _seed(pool, thread, ts="2020-01-01T00:00:00+00:00")
         fresh = str(uuid.uuid4())
         await _seed(pool, fresh)
@@ -130,7 +134,8 @@ async def test_purge_removes_a_genuinely_stale_thread(settings: Settings) -> Non
 async def test_unreadable_timestamp_is_kept_not_deleted(settings: Settings) -> None:
     """Fail-safe: a checkpoint whose timestamp cannot be read must survive."""
     thread = str(uuid.uuid4())
-    async with open_checkpointer(settings) as (_, pool):
+    async with open_checkpointer(settings) as backend:
+        pool = backend.lock_pool or backend.pool
         await _seed(pool, thread, ts=None)
         await purge_expired_threads(pool, ttl_days=30)
         assert await _exists(pool, thread), "missing timestamps must not mean 'expired'"
@@ -176,5 +181,6 @@ async def test_purge_is_a_noop_without_a_pool() -> None:
 
 
 async def test_purge_is_disabled_by_a_non_positive_ttl(settings: Settings) -> None:
-    async with open_checkpointer(settings) as (_, pool):
+    async with open_checkpointer(settings) as backend:
+        pool = backend.lock_pool or backend.pool
         assert await purge_expired_threads(pool, ttl_days=0) == 0

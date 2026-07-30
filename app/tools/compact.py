@@ -7,14 +7,15 @@ long forecasts are summarised so a 90-day request cannot exhaust the window.
 
 from __future__ import annotations
 
+from math import ceil
 from typing import Any
 
 _WEATHER_KEEP = ("temperature_mean_c", "precipitation_mm", "humidity_mean_percent")
 
 #: Beyond this many days a forecast is summarised rather than listed in full.
 FORECAST_FULL_LIMIT = 14
-#: When summarising, keep every Nth day plus the endpoints and extremes.
-FORECAST_SAMPLE_EVERY = 7
+#: Summarised forecasts aim for about this many entries, whatever the horizon.
+FORECAST_TARGET_SAMPLES = 14
 
 
 def compact_weather(weather: Any) -> dict[str, float] | None:
@@ -61,13 +62,14 @@ def compact_forecast(payload: dict[str, Any]) -> dict[str, Any]:
         out["predictions"] = days
     else:
         out["predictions"] = _sample(days)
+        shown = len(out["predictions"])
         out["note"] = (
-            f"{len(days)} days forecast; showing endpoints, extremes and every "
-            f"{FORECAST_SAMPLE_EVERY}th day."
+            f"{len(days)}-day forecast summarised to {shown} entries: endpoints, "
+            f"extremes and local peaks."
         )
 
     if days:
-        scores = [d["ndvi_score"] for d in days if isinstance(d.get("ndvi_score"), int | float)]
+        scores = [d["ndvi_score"] for d in days if _is_number(d.get("ndvi_score"))]
         if scores:
             out["ndvi_range"] = {"min": min(scores), "max": max(scores)}
             out["trend"] = _trend(scores)
@@ -86,24 +88,58 @@ def _compact_day(day: dict[str, Any]) -> dict[str, Any]:
 
 
 def _sample(days: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    keep_idx = {0, len(days) - 1}
-    keep_idx.update(range(0, len(days), FORECAST_SAMPLE_EVERY))
+    """Thin a long forecast down to roughly TARGET_SAMPLES days.
 
-    scored = [
-        (i, d["ndvi_score"])
-        for i, d in enumerate(days)
-        if isinstance(d.get("ndvi_score"), int | float)
-    ]
+    The stride scales with the horizon. A fixed stride produced a cliff at the
+    boundary -- 14 days returned 14 entries and 15 days returned 3 -- and it
+    kept only the global extremes, so a second bloom peak between samples
+    vanished entirely.
+    """
+    stride = max(1, ceil(len(days) / FORECAST_TARGET_SAMPLES))
+    keep_idx = {0, len(days) - 1}
+    keep_idx.update(range(0, len(days), stride))
+
+    scored = [(i, d["ndvi_score"]) for i, d in enumerate(days) if _is_number(d.get("ndvi_score"))]
     if scored:
+        values = [v for _, v in scored]
+        low, high = min(values), max(values)
         keep_idx.add(max(scored, key=lambda p: p[1])[0])
         keep_idx.add(min(scored, key=lambda p: p[1])[0])
+        # Local peaks, not just the single global maximum: several regions
+        # bloom twice in a 90-day window, and reporting one is worse than
+        # reporting none.
+        if high - low > 0.02:
+            threshold = low + 0.6 * (high - low)
+            for pos, (i, value) in enumerate(scored):
+                if value < threshold:
+                    continue
+                before = scored[pos - 1][1] if pos else value
+                after = scored[pos + 1][1] if pos + 1 < len(scored) else value
+                if value >= before and value >= after:
+                    keep_idx.add(i)
 
     return [days[i] for i in sorted(keep_idx)]
 
 
 def _trend(scores: list[float]) -> str:
+    """Describe the shape of the series, not merely its endpoints.
+
+    Comparing first against last called a bloom-and-fade curve "flat", which
+    contradicted the ndvi_range reported alongside it.
+    """
     if len(scores) < 2:
         return "flat"
+
+    low, high = min(scores), max(scores)
+    peak = scores.index(high)
+    trough = scores.index(low)
+    interior = 0 < peak < len(scores) - 1
+
+    if high - low > 0.02 and interior:
+        return "peaks mid-range"
+    if high - low > 0.02 and 0 < trough < len(scores) - 1:
+        return "dips mid-range"
+
     delta = scores[-1] - scores[0]
     if delta > 0.02:
         return "rising"
@@ -112,15 +148,21 @@ def _trend(scores: list[float]) -> str:
     return "flat"
 
 
+def _is_number(value: Any) -> bool:
+    # bool is a subclass of int, so an upstream `true` would otherwise be
+    # laundered into a perfect NDVI reading of 1.0.
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
 def _round_ndvi(value: Any) -> Any:
-    if isinstance(value, int | float):
+    if _is_number(value):
         return round(float(value), 4)
-    return value
+    return None
 
 
 __all__ = [
     "FORECAST_FULL_LIMIT",
-    "FORECAST_SAMPLE_EVERY",
+    "FORECAST_TARGET_SAMPLES",
     "compact_forecast",
     "compact_prediction",
     "compact_weather",

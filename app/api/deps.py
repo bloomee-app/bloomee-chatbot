@@ -31,8 +31,12 @@ def require_api_key(request: Request) -> str:
     if not supplied:
         raise MissingApiKeyError("An X-API-Key header is required.")
 
+    # Compare bytes: compare_digest rejects non-ASCII str, and a raw 0xE9 in the
+    # header would otherwise raise TypeError -> 500 with a traceback, on a path
+    # that runs before rate limiting.
+    supplied_bytes = supplied.encode("utf-8", "surrogateescape")
     for candidate in settings.api_key_set:
-        if hmac.compare_digest(supplied, candidate):
+        if hmac.compare_digest(supplied_bytes, candidate.encode("utf-8")):
             return _key_fingerprint(supplied)
     raise InvalidApiKeyError("The supplied API key is not recognised.")
 
@@ -54,6 +58,7 @@ class TokenBucketLimiter:
     per_minute: int
     burst: int
     ip_multiplier: int = 3
+    max_tracked: int = 10_000
     _keys: dict[str, _Bucket] = field(default_factory=dict)
     _ips: dict[str, _Bucket] = field(default_factory=dict)
 
@@ -70,9 +75,22 @@ class TokenBucketLimiter:
         bucket.tokens -= 1
         return True
 
+    def _evict_full(self, store: dict[str, _Bucket], capacity: float) -> None:
+        """Drop buckets that have refilled completely.
+
+        Without this the per-IP map grows for the process lifetime, which is an
+        unauthenticated memory-exhaustion path.
+        """
+        if len(store) < self.max_tracked:
+            return
+        for ident in [i for i, b in store.items() if b.tokens >= capacity]:
+            del store[ident]
+
     def check(self, key_id: str, client_ip: str) -> None:
         rate = self.per_minute / 60.0
         capacity = float(self.per_minute + self.burst)
+        self._evict_full(self._keys, capacity)
+        self._evict_full(self._ips, capacity * self.ip_multiplier)
 
         if not self._consume(self._keys, key_id, capacity, rate):
             RATE_LIMITED.labels(key_hash=key_id).inc()

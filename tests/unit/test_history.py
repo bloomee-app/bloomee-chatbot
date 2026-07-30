@@ -34,14 +34,39 @@ def _plain_turn(user: str, answer: str) -> list[BaseMessage]:
     return [HumanMessage(content=user), AIMessage(content=answer)]
 
 
-def _pairs_intact(messages: list[BaseMessage]) -> bool:
-    pending: set[str] = set()
-    for m in messages:
+def openai_violations(messages: list[BaseMessage]) -> list[str]:
+    """Independent oracle: the rule an OpenAI-compatible endpoint enforces.
+
+    Written from the API contract rather than from the implementation. An earlier
+    version of this helper was a line-for-line copy of the guard it validated, so
+    it agreed with the guard's blind spot and could never fail.
+
+    Rule: every AIMessage carrying tool_calls must be followed immediately by
+    ToolMessages covering every one of its tool_call_ids, and no ToolMessage may
+    appear without a request.
+    """
+    problems: list[str] = []
+    requested: set[str] = set()
+
+    for i, m in enumerate(messages):
         if isinstance(m, AIMessage) and getattr(m, "tool_calls", None):
-            pending.update(str(c["id"]) for c in m.tool_calls)
-        elif isinstance(m, ToolMessage) and str(m.tool_call_id) not in pending:
-            return False
-    return True
+            ids = {str(c["id"]) for c in m.tool_calls}
+            requested |= ids
+            answered: set[str] = set()
+            for follower in messages[i + 1 :]:
+                if not isinstance(follower, ToolMessage):
+                    break
+                answered.add(str(follower.tool_call_id))
+            if missing := ids - answered:
+                problems.append(f"idx {i}: tool_calls {sorted(missing)} unanswered")
+        elif isinstance(m, ToolMessage) and str(m.tool_call_id) not in requested:
+            problems.append(f"idx {i}: ToolMessage {m.tool_call_id} has no request")
+
+    return problems
+
+
+def _pairs_intact(messages: list[BaseMessage]) -> bool:
+    return not openai_violations(messages)
 
 
 # --- grouping -----------------------------------------------------------
@@ -113,6 +138,54 @@ def test_window_never_starts_with_an_orphaned_tool_message() -> None:
     kept = window(history, max_turns=1)
     assert not isinstance(kept[0], ToolMessage)
     assert _pairs_intact(kept)
+
+
+def test_partially_answered_parallel_calls_are_repaired() -> None:
+    """One of two parallel calls answered: the pair is unusable, so it must go."""
+    history: list[BaseMessage] = [
+        HumanMessage(content="q"),
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"name": "a", "args": {}, "id": "1", "type": "tool_call"},
+                {"name": "b", "args": {}, "id": "2", "type": "tool_call"},
+            ],
+        ),
+        ToolMessage(content="{}", tool_call_id="1", name="a"),
+        AIMessage(content="done"),
+    ]
+    assert openai_violations(history), "the fixture itself must be invalid"
+    assert not openai_violations(window(history, max_turns=8))
+
+
+def test_unanswered_tool_call_is_repaired() -> None:
+    """The shape an exhausted iteration loop used to persist."""
+    history: list[BaseMessage] = [
+        HumanMessage(content="q"),
+        AIMessage(
+            content="", tool_calls=[{"name": "t", "args": {}, "id": "z", "type": "tool_call"}]
+        ),
+        AIMessage(content="I could not complete that lookup."),
+        HumanMessage(content="follow up"),
+    ]
+    assert openai_violations(history)
+    repaired = window(history, max_turns=8)
+    assert not openai_violations(repaired)
+    # The surrounding conversation must survive the repair.
+    assert [m.content for m in repaired if isinstance(m, HumanMessage)] == ["q", "follow up"]
+
+
+def test_a_stray_tool_message_does_not_erase_preceding_context() -> None:
+    history: list[BaseMessage] = [
+        *_plain_turn("q0", "a0"),
+        *_plain_turn("q1", "a1"),
+        ToolMessage(content="{}", tool_call_id="ghost", name="t"),
+        *_plain_turn("q2", "a2"),
+    ]
+    kept = window(history, max_turns=8)
+    humans = [m.content for m in kept if isinstance(m, HumanMessage)]
+    assert humans == ["q0", "q1", "q2"], "only the stray message should be removed"
+    assert not openai_violations(kept)
 
 
 def test_zero_turns_yields_nothing() -> None:

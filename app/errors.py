@@ -68,6 +68,14 @@ class BloomeeError(Exception):
         return body
 
 
+class BadRequestError(BloomeeError):
+    code = ApiErrorCode.BAD_REQUEST
+
+
+class ValidationFailedError(BloomeeError):
+    code = ApiErrorCode.VALIDATION_ERROR
+
+
 class MissingApiKeyError(BloomeeError):
     code = ApiErrorCode.MISSING_API_KEY
 
@@ -110,6 +118,7 @@ def tool_error(code: ToolErrorCode, detail: str) -> dict[str, str]:
 
 __all__ = [
     "ApiErrorCode",
+    "BadRequestError",
     "BloomeeError",
     "InputTooLongError",
     "InvalidApiKeyError",
@@ -119,5 +128,6 @@ __all__ = [
     "ThreadNotFoundError",
     "ToolErrorCode",
     "UpstreamLlmUnavailableError",
+    "ValidationFailedError",
     "tool_error",
 ]

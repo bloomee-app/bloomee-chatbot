@@ -68,6 +68,20 @@ class Settings(BaseSettings):
     ndvi_api_retries: int = 2
     regions_cache_ttl_seconds: int = 900
 
+    # Upstream forecast cost scales with the horizon (measured ~1.2s per requested
+    # day: 7d~12s, 14d~21s, 30d~35s, 90d>180s), so a flat read timeout would fail
+    # every horizon past about a fortnight. Budget per day instead.
+    ndvi_forecast_timeout_base_seconds: float = 15.0
+    ndvi_forecast_timeout_per_day_seconds: float = 2.0
+    ndvi_forecast_timeout_max_seconds: float = 200.0
+
+    def forecast_timeout(self, days: int) -> float:
+        return min(
+            self.ndvi_forecast_timeout_max_seconds,
+            self.ndvi_forecast_timeout_base_seconds
+            + days * self.ndvi_forecast_timeout_per_day_seconds,
+        )
+
     # --- API -------------------------------------------------------------
     api_keys: str = ""
     cors_allow_origins: str = "https://bloomee.earth,https://www.bloomee.earth"

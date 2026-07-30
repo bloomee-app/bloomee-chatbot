@@ -17,8 +17,15 @@ from app.api.runner import TurnRunner
 from app.api.schemas import ChatRequest, ChatResponse, OpenAIChatRequest
 from app.api.sse import HEARTBEAT, HEARTBEAT_INTERVAL_SECONDS, Event, encode
 from app.config import get_settings
-from app.errors import ApiErrorCode, BloomeeError, InputTooLongError, UpstreamLlmUnavailableError
+from app.errors import (
+    ApiErrorCode,
+    BloomeeError,
+    InputTooLongError,
+    ThreadBusyError,
+    UpstreamLlmUnavailableError,
+)
 from app.observability import get_logger
+from app.state_store import thread_lock
 
 router = APIRouter()
 log = get_logger(__name__)
@@ -42,15 +49,21 @@ async def chat(request: Request, body: ChatRequest) -> object:
     _validate(request, body.message)
     thread_id = body.thread_id or str(uuid.uuid4())
     runner = _runner(request)
+    pool = getattr(request.app.state, "pg_pool", None)
 
     if not body.stream:
-        try:
-            result = await runner.run(message=body.message, thread_id=thread_id)
-        except BloomeeError:
-            raise
-        except Exception as exc:
-            log.exception("turn failed", extra={"event": "turn.failed"})
-            raise UpstreamLlmUnavailableError("The assistant is temporarily unavailable.") from exc
+        async with thread_lock(pool, thread_id) as acquired:
+            if not acquired:
+                raise ThreadBusyError("Another turn is already running on this thread.")
+            try:
+                result = await runner.run(message=body.message, thread_id=thread_id)
+            except BloomeeError:
+                raise
+            except Exception as exc:
+                log.exception("turn failed", extra={"event": "turn.failed"})
+                raise UpstreamLlmUnavailableError(
+                    "The assistant is temporarily unavailable."
+                ) from exc
 
         return ChatResponse(
             thread_id=result.thread_id,
@@ -63,22 +76,35 @@ async def chat(request: Request, body: ChatRequest) -> object:
         )
 
     return StreamingResponse(
-        _sse(runner, body.message, thread_id, request_id_of(request)),
+        _sse(runner, body.message, thread_id, request_id_of(request), pool),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
 async def _sse(
-    runner: TurnRunner, message: str, thread_id: str, request_id: str
+    runner: TurnRunner, message: str, thread_id: str, request_id: str, pool: Any = None
 ) -> AsyncIterator[str]:
     """Serialise graph events, interleaving heartbeats during quiet periods."""
     queue: asyncio.Queue[tuple[Event, dict[str, Any]] | None] = asyncio.Queue()
 
     async def produce() -> None:
         try:
-            async for event in runner.stream(message=message, thread_id=thread_id):
-                await queue.put(event)
+            async with thread_lock(pool, thread_id) as acquired:
+                if not acquired:
+                    await queue.put(
+                        (
+                            Event.ERROR,
+                            {
+                                "code": str(ApiErrorCode.THREAD_BUSY),
+                                "message": "Another turn is already running on this thread.",
+                                "request_id": request_id,
+                            },
+                        )
+                    )
+                    return
+                async for event in runner.stream(message=message, thread_id=thread_id):
+                    await queue.put(event)
         except Exception:
             log.exception("stream failed", extra={"event": "stream.failed"})
             await queue.put(

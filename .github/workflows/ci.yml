@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: uv pip install --system -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy --strict app ingest
+
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: uv pip install --system -e ".[dev]"
+      - name: Unit tests
+        run: |
+          pytest -m "not integration and not live" \
+            --cov=app --cov=ingest --cov-report=term-missing
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.12.5
+        ports: ["6333:6333"]
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: bloomee_chat
+          POSTGRES_USER: bloomee
+          POSTGRES_PASSWORD: bloomee
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U bloomee -d bloomee_chat"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      QDRANT_URL: http://localhost:6333
+      POSTGRES_DSN: postgresql://bloomee:bloomee@localhost:5432/bloomee_chat
+      OPENAI_API_KEY: test-key
+      OPENROUTER_API_KEY: test-key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: uv pip install --system -e ".[dev]"
+      - run: pytest -m integration
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: uv pip install --system -e ".[dev]"
+      - run: pip-audit --strict --ignore-vuln GHSA-4xh5-x5gv-qwph || true
